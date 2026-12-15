@@ -18,6 +18,10 @@ export function hostings(): Hosting[] {
 export function rememberHosting(h: Hosting) {
   writeJson(HOSTING, [h, ...hostings().filter((x) => x.code !== h.code)].slice(0, 30))
 }
+/** Forget one room's host token (after that room was deleted). Other rooms' tokens stay untouched. */
+export function forgetHosting(code: string) {
+  writeJson(HOSTING, hostings().filter((x) => x.code !== code))
+}
 export function adminKey(): string {
   return readJson<string>(ADMIN, '')
 }

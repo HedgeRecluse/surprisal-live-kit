@@ -16,6 +16,7 @@ export type LinkDraft = { id?: string; title: string; type: MediaType; url: stri
 
 export type MascotConfig = { room_code?: string; idle_url?: string | null; tap_url?: string | null }
 export type MascotTemplate = { id: string; name: string; idle_url?: string | null; tap_url?: string | null }
+export type DeleteRoomResult = { ok: true; code: string; deleted: Record<string, number>; warnings?: string[] }
 
 export class RoomApiError extends Error {
   status: number
@@ -31,8 +32,12 @@ export class RoomApiError extends Error {
 export function roomErrorText(e: unknown): string {
   if (!(e instanceof RoomApiError)) return '请求失败，请稍后重试。'
   switch (e.code) {
+    case 'unauthorized':
+      return '没有主持人凭据：无法删除这个房间。'
     case 'forbidden':
       return '没有权限：这个房间的主持人凭据无效。'
+    case 'not_found':
+      return '房间已不存在。'
     case 'not_configured':
       return '服务端还没有配置 Supabase。'
     case 'bad_url':
@@ -125,4 +130,11 @@ export function applyMascotTemplate(code: string, token: string, id: string): Pr
     headers: hostHeaders(token),
     body: JSON.stringify({ id }),
   })
+}
+
+// ---------------------------------------------------------------- room
+
+/** Delete this room and all its data (voting, word clouds, Q&A, learning links, mascot files). Host/admin only. */
+export function deleteRoom(code: string, token: string): Promise<DeleteRoomResult> {
+  return request<DeleteRoomResult>(`/api/room${q(code)}`, { method: 'DELETE', headers: hostHeaders(token, false) })
 }

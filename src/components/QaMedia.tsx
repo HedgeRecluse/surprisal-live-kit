@@ -10,6 +10,9 @@
  */
 import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { GifCanvas } from './GifCanvas'
+import { loadGif, type DecodedGif } from '../lib/gif'
+import { finishTap, initialMascotAnim, triggerTap, type MascotAnim } from '../lib/mascotAnim'
 
 type MediaType = 'iframe' | 'mp4' | 'image' | 'pdf' | 'external'
 type Material = { id: string; title: string; type: MediaType; urls: string[]; sortOrder: number }
@@ -19,7 +22,6 @@ const TYPES: readonly MediaType[] = ['iframe', 'mp4', 'image', 'pdf', 'external'
 const TYPE_LABEL: Record<MediaType, string> = { image: '图片', mp4: '视频', iframe: '网页', pdf: 'PDF', external: '外链' }
 const TYPE_ICON: Record<MediaType, string> = { image: '🖼️', mp4: '🎬', iframe: '🌐', pdf: '📄', external: '🔗' }
 const DEFAULT_IDLE = '/mascot/idle.gif'
-const TAP_MS = 1200
 
 /** Keep http(s) addresses only (absolute, or relative to the site); drop javascript:, data: and anything else. */
 function safeUrl(raw: string): string | null {
@@ -75,6 +77,35 @@ const isTextField = (target: EventTarget | null): boolean => {
   return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable
 }
 
+type GifState = { gif: DecodedGif | null; status: 'idle' | 'loading' | 'ready' | 'failed' }
+
+/** Fetch + decode one GIF for the current room. Changing `url` (a new room or a new upload) reloads it. */
+function useDecodedGif(url: string | null): GifState {
+  const [state, setState] = useState<GifState>({ gif: null, status: 'idle' })
+  useEffect(() => {
+    if (!url) {
+      setState({ gif: null, status: 'idle' })
+      return
+    }
+    let alive = true
+    const controller = new AbortController()
+    setState({ gif: null, status: 'loading' })
+    loadGif(url, controller.signal).then(
+      (gif) => {
+        if (alive) setState({ gif, status: 'ready' })
+      },
+      () => {
+        if (alive) setState({ gif: null, status: 'failed' })
+      },
+    )
+    return () => {
+      alive = false
+      controller.abort()
+    }
+  }, [url])
+  return state
+}
+
 export function QaMedia({ code }: { code: string }) {
   const [items, setItems] = useState<Material[]>([])
   const [mascot, setMascot] = useState<Mascot>({ idle_url: null, tap_url: null })
@@ -82,12 +113,10 @@ export function QaMedia({ code }: { code: string }) {
   const [openId, setOpenId] = useState<string | null>(null)
   const [page, setPage] = useState(0)
   const [typing, setTyping] = useState(false)
-  const [tapOn, setTapOn] = useState(false)
-  const [tapSeq, setTapSeq] = useState(0)
-  const [idleFailed, setIdleFailed] = useState(false)
+  const [mascotLoaded, setMascotLoaded] = useState(false)
+  const [anim, setAnim] = useState<MascotAnim>(initialMascotAnim)
   const [pos, setPos] = useState<{ right: number; bottom: number } | null>(null)
   const ballRef = useRef<HTMLButtonElement>(null)
-  const tapTimer = useRef<number | null>(null)
   const drag = useRef<{ x: number; y: number; right: number; bottom: number; size: number; moved: boolean; id: number } | null>(null)
   const suppressClick = useRef(false)
 
@@ -99,8 +128,8 @@ export function QaMedia({ code }: { code: string }) {
     setPanelOpen(false)
     setOpenId(null)
     setPage(0)
-    setTapOn(false)
-    setIdleFailed(false)
+    setMascotLoaded(false)
+    setAnim(initialMascotAnim)
     setPos(null)
 
     fetch(`/api/media?code=${encodeURIComponent(code)}`, { cache: 'no-store' })
@@ -115,10 +144,16 @@ export function QaMedia({ code }: { code: string }) {
     fetch(`/api/mascot?code=${encodeURIComponent(code)}`, { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`mascot ${res.status}`))))
       .then((data) => {
-        if (alive) setMascot(parseMascot(data))
+        if (alive) {
+          setMascot(parseMascot(data))
+          setMascotLoaded(true)
+        }
       })
       .catch(() => {
-        if (alive) setMascot({ idle_url: null, tap_url: null })
+        if (alive) {
+          setMascot({ idle_url: null, tap_url: null })
+          setMascotLoaded(true)
+        }
       })
 
     return () => {
@@ -142,17 +177,14 @@ export function QaMedia({ code }: { code: string }) {
     }
   }, [])
 
-  useEffect(
-    () => () => {
-      if (tapTimer.current) window.clearTimeout(tapTimer.current)
-    },
-    [],
-  )
-
-  const idleSrc = mascot.idle_url || DEFAULT_IDLE
-  useEffect(() => {
-    setIdleFailed(false)
-  }, [idleSrc])
+  // After the mascot config has settled, preload/parse the GIFs. Until then the ball is an empty transparent fixed
+  // size placeholder: no default-GIF request, no flash, no unmount. URLs only change when the room (or an upload) does.
+  const idleUrl = mascotLoaded ? (mascot.idle_url || DEFAULT_IDLE) : null
+  const tapUrl = mascotLoaded ? mascot.tap_url : null
+  const idleGif = useDecodedGif(idleUrl)
+  const tapGif = useDecodedGif(tapUrl)
+  const tapReady = tapGif.status === 'ready' && !!tapGif.gif
+  const tapPlaying = anim.mode === 'tap' && tapReady
 
   const active = openId === null ? null : (items.find((it) => it.id === openId) ?? null)
   const count = active?.urls.length ?? 0
@@ -248,13 +280,9 @@ export function QaMedia({ code }: { code: string }) {
       return
     }
     bump()
-    // Tap GIF: re-key the <img> and add a cache-busting query so every click really replays it.
-    if (mascot.tap_url) {
-      setTapSeq((n) => n + 1)
-      setTapOn(true)
-      if (tapTimer.current) window.clearTimeout(tapTimer.current)
-      tapTimer.current = window.setTimeout(() => setTapOn(false), TAP_MS)
-    }
+    // Tap GIF: the state machine bumps the token, so an active tap restarts from frame 0; on completion it returns to
+    // idle on its own, even while the panel stays open.
+    setAnim((s) => triggerTap(s, tapReady))
     setPanelOpen((p) => !p)
   }
 
@@ -266,8 +294,6 @@ export function QaMedia({ code }: { code: string }) {
     setPage(0)
     setOpenId(item.id)
   }
-
-  const tapSrc = mascot.tap_url
 
   return createPortal(
     <>
@@ -309,7 +335,7 @@ export function QaMedia({ code }: { code: string }) {
         <button
           ref={ballRef}
           type="button"
-          className={`lv-mascot-ball${idleFailed ? ' is-fallback' : ''}`}
+          className={`lv-mascot-ball${idleGif.status === 'failed' ? ' is-fallback' : ''}`}
           aria-label="学习资料"
           aria-expanded={panelOpen}
           onClick={onBall}
@@ -318,31 +344,27 @@ export function QaMedia({ code }: { code: string }) {
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
         >
-          {idleFailed ? (
-            <span className="lv-mascot-fallback" aria-hidden>
+          {idleGif.status === 'failed' && (
+            <span className={`lv-mascot-fallback${tapPlaying ? ' is-hidden' : ''}`} aria-hidden>
               📚
             </span>
-          ) : (
-            <>
-              <img
-                className={`lv-mascot-img${tapOn && tapSrc ? ' is-hidden' : ''}`}
-                src={idleSrc}
-                alt=""
-                draggable={false}
-                onError={() => setIdleFailed(true)}
-              />
-              {tapSrc && (
-                <img
-                  key={`tap-${tapSeq}`}
-                  className={`lv-mascot-img lv-mascot-tap${tapOn ? '' : ' is-hidden'}`}
-                  src={`${tapSrc}${tapSrc.includes('?') ? '&' : '?'}t=${tapSeq}`}
-                  alt=""
-                  draggable={false}
-                  onError={() => setTapOn(false)}
-                />
-              )}
-            </>
           )}
+          {/* Both canvases stay mounted; while a GIF is loading this is a transparent placeholder of the same size. */}
+          <GifCanvas
+            gif={idleGif.gif}
+            active={idleGif.status === 'ready'}
+            loop
+            token={0}
+            className={`lv-mascot-canvas${tapPlaying ? ' is-hidden' : ''}`}
+          />
+          <GifCanvas
+            gif={tapGif.gif}
+            active={anim.mode === 'tap'}
+            loop={false}
+            token={anim.tapToken}
+            onDone={() => setAnim(finishTap)}
+            className={`lv-mascot-canvas lv-mascot-tap${anim.mode === 'tap' ? '' : ' is-hidden'}`}
+          />
         </button>
       </div>
 

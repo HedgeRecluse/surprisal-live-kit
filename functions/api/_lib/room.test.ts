@@ -2,6 +2,7 @@
 import { describe, expect, test, vi } from 'vitest'
 import { cleanMaterialUrl, cleanRoomCode, cleanUuid, readMaterialInput, roomPermission } from './room'
 import { hashToken } from './live'
+import { onRequest as roomDelete } from '../room'
 import { parseMascot, parseQaMaterials } from '../../../src/components/QaMedia'
 
 describe('room code and ids', () => {
@@ -102,5 +103,138 @@ describe('the phone parses server rows defensively', () => {
     })
     expect(parseMascot({})).toEqual({ idle_url: null, tap_url: null })
     expect(parseMascot('nope')).toEqual({ idle_url: null, tap_url: null })
+  })
+})
+
+describe('DELETE /api/room', () => {
+  const ROOM_ENV = {
+    SUPABASE_URL: 'https://proj.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: 'service-key',
+    LIVE_ADMIN_KEY: 'admin-key',
+  }
+
+  /** Fake Supabase REST + Storage for the delete flow, recording every call. */
+  function mockRoom(hostHash: string, opts: { storageFails?: boolean; noSession?: boolean } = {}) {
+    const calls: { method: string; url: string }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+        calls.push({ method, url })
+        if (method === 'GET' && url.includes('/rest/v1/live_sessions?code=eq.ABCD&select=host_hash')) {
+          return new Response(JSON.stringify([{ host_hash: hostHash }]), { status: 200 })
+        }
+        if (url.includes('/storage/v1/object/list/room-mascots')) {
+          return opts.storageFails ? new Response('nope', { status: 500 }) : new Response(JSON.stringify([{ name: 'idle-1.gif' }]), { status: 200 })
+        }
+        if (method === 'DELETE' && url.includes('/storage/v1/object/room-mascots')) {
+          return opts.storageFails ? new Response('nope', { status: 500 }) : new Response(JSON.stringify([]), { status: 200 })
+        }
+        if (method === 'DELETE' && url.includes('/rest/v1/live_sessions?code=eq.ABCD')) {
+          return new Response(JSON.stringify(opts.noSession ? [] : [{ code: 'ABCD' }]), { status: 200 })
+        }
+        if (method === 'DELETE' && url.includes('/rest/v1/')) {
+          return new Response(JSON.stringify([]), { status: 200 })
+        }
+        return new Response(JSON.stringify({}), { status: 404 })
+      }),
+    )
+    return calls
+  }
+
+  const req = (headers: Record<string, string> = {}, code = 'ABCD') =>
+    roomDelete({ request: new Request(`https://x.test/api/room?code=${code}`, { method: 'DELETE', headers }), env: ROOM_ENV })
+
+  test('anonymous and wrong-token requests are rejected and delete nothing', async () => {
+    const token = 'host-token'
+    const calls = mockRoom(await hashToken(token))
+    try {
+      expect((await req()).status).toBe(401)
+      expect((await req({ 'x-live-host': 'wrong-token' })).status).toBe(403)
+      expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  test('the room host token can delete: children first, the session last, then the room storage prefix', async () => {
+    const token = 'host-token'
+    const calls = mockRoom(await hashToken(token))
+    try {
+      const res = await req({ 'x-live-host': token })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as { ok: boolean; code: string; deleted: Record<string, number>; warnings?: string[] }
+      expect(body.ok).toBe(true)
+      expect(body.code).toBe('ABCD')
+      expect(body.deleted.live_sessions).toBe(1)
+
+      const order = calls
+        .filter((c) => c.method === 'DELETE' && c.url.includes('/rest/v1/'))
+        .map((c) => /\/rest\/v1\/([a-z_]+)/.exec(c.url)?.[1])
+      expect(order).toEqual([
+        'live_votes',
+        'live_reactions',
+        'live_responses',
+        'live_questions',
+        'live_participants',
+        'room_learning_links',
+        'room_mascots',
+        'live_sessions',
+      ])
+      // Only the room's own prefix is listed and removed; templates/ is never touched.
+      const list = calls.find((c) => c.url.includes('/storage/v1/object/list/room-mascots'))
+      expect(list).toBeTruthy()
+      expect(calls.some((c) => c.method === 'DELETE' && c.url.includes('/storage/v1/object/room-mascots'))).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  test('the admin key can delete, and a lower-case code is normalised to the room code', async () => {
+    mockRoom('irrelevant')
+    try {
+      const res = await req({ 'x-live-admin-key': 'admin-key' }, 'abcd')
+      expect(res.status).toBe(200)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  test('a Storage failure does not block the database delete; it is reported as a warning', async () => {
+    const calls = mockRoom('irrelevant', { storageFails: true })
+    try {
+      const res = await req({ 'x-live-admin-key': 'admin-key' })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as { ok: boolean; warnings?: string[] }
+      expect(body.ok).toBe(true)
+      expect(body.warnings).toContain('storage_cleanup_failed')
+      expect(calls.some((c) => c.method === 'DELETE' && c.url.includes('/rest/v1/live_sessions'))).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  test('a room that no longer exists answers 404', async () => {
+    mockRoom('irrelevant', { noSession: true })
+    try {
+      const res = await req({ 'x-live-admin-key': 'admin-key' })
+      expect(res.status).toBe(404)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  test('the code is validated before any lookup (bad code → 400)', async () => {
+    mockRoom('irrelevant')
+    try {
+      const res = await roomDelete({
+        request: new Request('https://x.test/api/room?code=ZZZZZ', { method: 'DELETE', headers: { 'x-live-admin-key': 'admin-key' } }),
+        env: ROOM_ENV,
+      })
+      expect(res.status).toBe(400)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

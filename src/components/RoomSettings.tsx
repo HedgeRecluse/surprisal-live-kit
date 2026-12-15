@@ -6,10 +6,11 @@
  * writes another room's data, and no configuration is copied automatically to a new room.
  */
 import { useCallback, useEffect, useState } from 'react'
-import type { Hosting } from '../lib/hostStore'
+import { forgetHosting, type Hosting } from '../lib/hostStore'
 import {
   applyMascotTemplate,
   clearRoomMascot,
+  deleteRoom,
   deleteRoomMedia,
   getRoomMascot,
   listMascotTemplates,
@@ -50,6 +51,7 @@ export function RoomSettings({ hosting }: { hosting: Hosting }) {
         </button>
       </div>
       {tab === 'links' ? <LinksPanel hosting={hosting} /> : <MascotPanel hosting={hosting} />}
+      <DangerZone hosting={hosting} />
     </section>
   )
 }
@@ -470,6 +472,91 @@ function MascotPanel({ hosting }: { hosting: Hosting }) {
           </button>
         </div>
       </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- danger zone
+
+function DangerZone({ hosting }: { hosting: Hosting }) {
+  const { code, token } = hosting
+  const [open, setOpen] = useState(false)
+  const [typed, setTyped] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const [done, setDone] = useState(false)
+  const matched = typed.trim().toUpperCase() === code
+
+  const destroy = () => {
+    if (!matched || busy) return
+    setBusy(true)
+    setErr('')
+    deleteRoom(code, token)
+      .then(() => {
+        // Drop only this room's host token; other rooms' tokens and settings stay.
+        forgetHosting(code)
+        setDone(true)
+        // Leave the console for the Host home: the room no longer exists.
+        window.setTimeout(() => window.location.assign('/live/host'), 900)
+      })
+      .catch((e) => {
+        setErr(roomErrorText(e))
+        setBusy(false)
+      })
+  }
+
+  return (
+    <div className="lv-room-danger">
+      <div className="lv-eyebrow">危险操作</div>
+      <p className="lv-room-hint">删除后，该房间的投票、词云、问答、学习资料与悬浮球 GIF 都将清除且不可恢复；其他房间不受影响。</p>
+      {done ? (
+        <div className="lv-room-notice" role="status">
+          已删除，正在返回 Host 首页…
+        </div>
+      ) : !open ? (
+        <button type="button" className="lv-btn is-small lv-btn-danger" onClick={() => setOpen(true)} disabled={busy}>
+          删除当前房间 · Delete room · {code}
+        </button>
+      ) : (
+        <div className="lv-room-danger-confirm">
+          <label className="lv-field">
+            <span>
+              输入房间码 <b className="lv-mono">{code}</b> 以确认
+            </span>
+            <input
+              className="lv-input"
+              value={typed}
+              placeholder={code}
+              autoCapitalize="characters"
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => setTyped(e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, code.length))}
+            />
+          </label>
+          {err && (
+            <div className="lv-error" role="alert">
+              {err}
+            </div>
+          )}
+          <div className="lv-row">
+            <button type="button" className="lv-btn is-small lv-btn-danger" onClick={destroy} disabled={busy || !matched}>
+              {busy ? '删除中…' : '确认删除'}
+            </button>
+            <button
+              type="button"
+              className="lv-btn is-small is-quiet"
+              onClick={() => {
+                setOpen(false)
+                setTyped('')
+                setErr('')
+              }}
+              disabled={busy}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

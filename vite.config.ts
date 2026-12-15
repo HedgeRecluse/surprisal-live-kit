@@ -58,6 +58,6 @@ export default defineConfig({
     },
   },
   test: {
-    include: ['functions/**/*.test.ts'],
+    include: ['functions/**/*.test.ts', 'src/**/*.test.ts'],
   },
 })

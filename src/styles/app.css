@@ -4201,6 +4201,16 @@ body:has(.lv-phone-bottom) .lv-mascot {
 .lv-mascot-img.is-hidden {
   display: none;
 }
+.lv-mascot-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.lv-mascot-canvas.is-hidden,
+.lv-mascot-fallback.is-hidden {
+  display: none;
+}
 .lv-mascot-fallback {
   display: grid;
   place-items: center;
@@ -4355,4 +4365,40 @@ body:has(.lv-phone-bottom) .lv-mascot-panel {
   .lv-mascot-panel {
     --ball: 140px;
   }
+}
+
+/* Danger zone in Room settings: delete the current room. */
+.lv-room-danger {
+  display: grid;
+  gap: 10px;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px dashed rgba(220, 38, 38, 0.45);
+}
+.lv-room-danger .lv-eyebrow {
+  color: #dc2626;
+}
+.lv-room-danger-confirm {
+  display: grid;
+  gap: 10px;
+}
+.lv-btn-danger {
+  border-color: rgba(220, 38, 38, 0.55);
+  background: rgba(220, 38, 38, 0.07);
+  color: #b91c1c;
+}
+.lv-btn-danger:hover:not(:disabled) {
+  border-color: #dc2626;
+  background: rgba(220, 38, 38, 0.14);
+}
+.lv-btn-danger:disabled {
+  opacity: 0.5;
+}
+[data-sds-theme='dark'] .lv-room-danger .lv-eyebrow,
+[data-sds-theme='dark'] .lv-btn-danger {
+  color: #fca5a5;
+}
+[data-sds-theme='dark'] .lv-btn-danger {
+  border-color: rgba(248, 113, 113, 0.55);
+  background: rgba(248, 113, 113, 0.1);
 }
