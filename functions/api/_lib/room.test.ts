@@ -1,6 +1,7 @@
 // npm test — the room-scoped validation shared by /api/media and /api/mascot, and the phone's own parsing of it.
-import { describe, expect, test } from 'vitest'
-import { cleanMaterialUrl, cleanRoomCode, cleanUuid, readMaterialInput } from './room'
+import { describe, expect, test, vi } from 'vitest'
+import { cleanMaterialUrl, cleanRoomCode, cleanUuid, readMaterialInput, roomPermission } from './room'
+import { hashToken } from './live'
 import { parseMascot, parseQaMaterials } from '../../../src/components/QaMedia'
 
 describe('room code and ids', () => {
@@ -51,6 +52,27 @@ describe('material input', () => {
     expect('error' in readMaterialInput({ title: 'A', type: 'iframe', url: 'ftp://x.example' })).toBe(true)
     expect('error' in readMaterialInput({ title: '  ', type: 'iframe', url: 'https://x.example' })).toBe(true)
     expect('error' in readMaterialInput(null)).toBe(true)
+  })
+})
+
+describe('write permission for a room', () => {
+  test('only the admin key or that room’s host token may write', async () => {
+    const config = { url: 'https://proj.supabase.co', key: 'service-key' }
+    const env = { SUPABASE_URL: config.url, SUPABASE_SERVICE_ROLE_KEY: config.key, LIVE_ADMIN_KEY: 'admin-key' }
+    const token = 'host-token'
+    const hash = await hashToken(token)
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify([{ host_hash: hash }]), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const req = (headers: Record<string, string>) => new Request('https://x.test/api/media?code=ABCD', { headers })
+      expect(await roomPermission(req({ 'x-live-admin-key': 'admin-key' }), env, config, 'ABCD')).toBe(true)
+      expect(await roomPermission(req({ 'x-live-host': token }), env, config, 'ABCD')).toBe(true)
+      expect(await roomPermission(req({ 'x-live-host': 'wrong-token' }), env, config, 'ABCD')).toBe(false)
+      expect(await roomPermission(req({}), env, config, 'ABCD')).toBe(false)
+      expect(await roomPermission(req({ 'x-live-host': token }), { ...env, LIVE_ADMIN_KEY: undefined }, config, 'ABCD')).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 
