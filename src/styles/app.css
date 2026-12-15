@@ -3773,7 +3773,7 @@ textarea.lv-input {
   }
 }
 
-/* Q&A learning resources — phone only. Entries come from VITE_QA_MEDIA (see src/components/QaMedia.tsx). */
+/* Q&A learning resources — phone only. Entries come from /api/media (see src/components/QaMedia.tsx). */
 .lv-qa-media {
   display: grid;
   gap: 10px;
@@ -3899,7 +3899,8 @@ textarea.lv-input {
 }
 .lv-qa-modal-close:focus-visible,
 .lv-qa-navbtn:focus-visible,
-.lv-qa-pdf-fallback:focus-visible {
+.lv-qa-pdf-fallback:focus-visible,
+.lv-qa-embed-fallback:focus-visible {
   outline: 2px solid #60a5fa;
   outline-offset: 2px;
 }
@@ -3933,7 +3934,8 @@ textarea.lv-input {
   border: 0;
   background: #05070b;
 }
-.lv-qa-pdf {
+.lv-qa-pdf,
+.lv-qa-embed {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -3945,7 +3947,13 @@ textarea.lv-input {
   flex: 1;
   background: #ffffff;
 }
-.lv-qa-pdf-fallback {
+.lv-qa-embed .lv-qa-modal-frame {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+.lv-qa-pdf-fallback,
+.lv-qa-embed-fallback {
   flex: none;
   padding: 2px 0 max(6px, env(safe-area-inset-bottom));
   text-align: center;
