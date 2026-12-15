@@ -1,0 +1,6 @@
+# Cloudflare Pages routing (replaces vercel.json's redirects and rewrites).
+# /api/* is served by functions/api/live.ts and is not matched here.
+/live        /index.html      200
+/live/       /index.html      200
+/live/host   /host.html       200
+/live/host/  /host.html       200

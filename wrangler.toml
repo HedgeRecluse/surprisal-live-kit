@@ -1,0 +1,16 @@
+# Cloudflare Pages project settings.
+# The project name must match the Pages project you create in the dashboard (Workers & Pages > Create > Pages).
+name = "surprisal-live-kit"
+compatibility_date = "2025-09-01"
+pages_build_output_dir = "dist"
+
+# Functions live in functions/ and map to their path: functions/api/live.ts → /api/live.
+#
+# Secrets are not set here. Add them in Pages > Settings > Variables and Secrets, or:
+#   npx wrangler pages secret put SUPABASE_URL
+#   npx wrangler pages secret put SUPABASE_SERVICE_ROLE_KEY
+#   npx wrangler pages secret put LIVE_ADMIN_KEY
+#
+# Local development:
+#   npm run dev          # Vite with the in-memory store, no accounts
+#   npm run pages:dev    # the real Pages runtime (functions included) on a built dist/

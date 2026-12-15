@@ -1,0 +1,12 @@
+node_modules
+dist
+.vercel
+.wrangler
+.npm-cache
+.dev.vars
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+test-results
