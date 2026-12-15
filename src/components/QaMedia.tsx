@@ -319,9 +319,8 @@ export function QaMedia({ code }: { code: string }) {
           onPointerCancel={onPointerUp}
         >
           {idleFailed ? (
-            <span className="lv-mascot-fallback">
-              <span aria-hidden>📚</span>
-              <span>学习资料</span>
+            <span className="lv-mascot-fallback" aria-hidden>
+              📚
             </span>
           ) : (
             <>

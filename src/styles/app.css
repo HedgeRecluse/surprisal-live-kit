@@ -4136,7 +4136,7 @@ textarea.lv-input {
 
 /* The room's floating learning mascot, shown on the phone after joining. Fixed to the viewport via a portal. */
 .lv-mascot {
-  --ball: 128px;
+  --ball: 180px;
   position: fixed;
   right: 16px;
   bottom: calc(16px + env(safe-area-inset-bottom));
@@ -4161,14 +4161,12 @@ body:has(.lv-phone-bottom) .lv-mascot {
   width: var(--ball);
   height: var(--ball);
   padding: 0;
-  overflow: hidden;
+  overflow: visible;
   appearance: none;
   border: 0;
-  border-radius: 999px;
-  background: radial-gradient(circle at 30% 25%, rgba(234, 179, 8, 0.28), rgba(10, 12, 18, 0.92) 70%);
-  box-shadow:
-    0 10px 30px rgba(0, 0, 0, 0.45),
-    0 0 0 2px rgba(96, 165, 250, 0.35) inset;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   cursor: pointer;
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
@@ -4205,16 +4203,10 @@ body:has(.lv-phone-bottom) .lv-mascot {
 }
 .lv-mascot-fallback {
   display: grid;
-  gap: 4px;
   place-items: center;
-  padding: 10px;
-  font-size: 12px;
-  line-height: 1.15;
-  color: #f3f4f6;
-  text-align: center;
-}
-.lv-mascot-fallback > span:first-child {
-  font-size: 34px;
+  padding: 0;
+  font-size: 52px;
+  line-height: 1;
 }
 .lv-mascot-backdrop {
   position: fixed;
@@ -4223,7 +4215,7 @@ body:has(.lv-phone-bottom) .lv-mascot {
   background: rgba(3, 5, 9, 0.6);
 }
 .lv-mascot-panel {
-  --ball: 128px;
+  --ball: 180px;
   position: fixed;
   right: 16px;
   bottom: calc(16px + env(safe-area-inset-bottom) + var(--ball) + 12px);
@@ -4358,9 +4350,9 @@ body:has(.lv-phone-bottom) .lv-mascot-panel {
 }
 @media (max-width: 480px) {
   .lv-mascot {
-    --ball: 96px;
+    --ball: 140px;
   }
   .lv-mascot-panel {
-    --ball: 96px;
+    --ball: 140px;
   }
 }
