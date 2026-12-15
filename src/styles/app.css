@@ -3992,3 +3992,375 @@ textarea.lv-input {
   font-size: 13px;
   color: #eab308;
 }
+
+/* Room settings in the host console (learning links + floating mascot). Uses the app theme tokens. */
+.lv-room-settings {
+  display: grid;
+  gap: 10px;
+}
+.lv-room-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.lv-room-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lv-room-tabs .lv-btn.is-on {
+  border-color: var(--sds-gold);
+  background: var(--sds-highlight-wash);
+}
+.lv-room-panel {
+  display: grid;
+  gap: 12px;
+}
+.lv-room-notice {
+  padding-left: 8px;
+  border-left: 3px solid #60a5fa;
+  font-size: 13px;
+  color: var(--sds-ink-2);
+}
+.lv-room-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lv-room-item {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--sds-line);
+  border-radius: 10px;
+  background: var(--sds-card);
+}
+.lv-room-item-title {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.lv-room-item-meta {
+  margin-top: 2px;
+  font-family: var(--sds-font-mono);
+  font-size: 11px;
+  color: var(--sds-ink-3);
+}
+.lv-room-item-url {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--sds-ink-3);
+  word-break: break-all;
+}
+.lv-room-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.lv-room-form {
+  display: grid;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--sds-line);
+}
+.lv-room-form-head {
+  align-items: center;
+  justify-content: space-between;
+}
+.lv-room-form-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+.lv-room-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.lv-room-mascot-previews {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.lv-room-preview {
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  margin: 0;
+}
+.lv-room-preview-frame {
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 96px;
+  overflow: hidden;
+  border: 1px solid var(--sds-line);
+  border-radius: 12px;
+  background: #0e1116;
+  font-size: 12px;
+}
+.lv-room-preview-frame img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.lv-room-preview-frame .lv-muted {
+  color: #9ca3af;
+}
+.lv-room-preview figcaption {
+  font-family: var(--sds-font-mono);
+  font-size: 11px;
+  color: var(--sds-ink-3);
+}
+.lv-room-local-preview {
+  display: flex;
+  gap: 12px;
+}
+.lv-room-template {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--sds-line);
+}
+.lv-room-template .lv-row {
+  align-items: center;
+  gap: 8px;
+}
+.lv-room-template .lv-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The room's floating learning mascot, shown on the phone after joining. Fixed to the viewport via a portal. */
+.lv-mascot {
+  --ball: 128px;
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  z-index: 1200;
+  transition:
+    transform 0.18s ease,
+    opacity 0.18s ease;
+}
+/* On live slides a sticky reaction/ask footer sits at the bottom: lift the mascot above it instead of covering it. */
+body:has(.lv-phone-bottom) .lv-mascot {
+  bottom: calc(78px + env(safe-area-inset-bottom));
+}
+.lv-mascot.is-typing {
+  transform: translateY(calc(var(--ball) + 24px));
+  opacity: 0;
+  pointer-events: none;
+}
+.lv-mascot-ball {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--ball);
+  height: var(--ball);
+  padding: 0;
+  overflow: hidden;
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  background: radial-gradient(circle at 30% 25%, rgba(234, 179, 8, 0.28), rgba(10, 12, 18, 0.92) 70%);
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.45),
+    0 0 0 2px rgba(96, 165, 250, 0.35) inset;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.lv-mascot-ball:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 3px;
+}
+.lv-mascot-ball.is-bump {
+  animation: lv-mascot-bump 0.22s ease;
+}
+@keyframes lv-mascot-bump {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(0.88);
+  }
+  70% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.lv-mascot-img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.lv-mascot-img.is-hidden {
+  display: none;
+}
+.lv-mascot-fallback {
+  display: grid;
+  gap: 4px;
+  place-items: center;
+  padding: 10px;
+  font-size: 12px;
+  line-height: 1.15;
+  color: #f3f4f6;
+  text-align: center;
+}
+.lv-mascot-fallback > span:first-child {
+  font-size: 34px;
+}
+.lv-mascot-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  background: rgba(3, 5, 9, 0.6);
+}
+.lv-mascot-panel {
+  --ball: 128px;
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom) + var(--ball) + 12px);
+  z-index: 1150;
+  display: flex;
+  flex-direction: column;
+  width: min(calc(100vw - 32px), 360px);
+  max-height: min(64dvh, 520px);
+  overflow: hidden;
+  color: #f3f4f6;
+  background: #0e1116;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 18px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+body:has(.lv-phone-bottom) .lv-mascot-panel {
+  bottom: calc(78px + env(safe-area-inset-bottom) + var(--ball) + 12px);
+}
+.lv-mascot-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 14px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+.lv-mascot-panel-head .lv-eyebrow {
+  color: #eab308;
+}
+.lv-mascot-panel-room {
+  margin-top: 2px;
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  color: #60a5fa;
+}
+.lv-mascot-close {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #f3f4f6;
+  font-size: 16px;
+  cursor: pointer;
+}
+.lv-mascot-close:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
+}
+.lv-mascot-panel-body {
+  display: grid;
+  gap: 8px;
+  padding: 12px 12px max(14px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.lv-mascot-panel-body .lv-muted {
+  margin: 0;
+  font-size: 14px;
+  color: #9ca3af;
+}
+.lv-mascot-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lv-mascot-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  appearance: none;
+  border: 1px solid rgba(234, 179, 8, 0.35);
+  border-radius: 12px;
+  background: #12151c;
+  color: #f3f4f6;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+.lv-mascot-item:hover {
+  border-color: #eab308;
+  background: #171b24;
+}
+.lv-mascot-item:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
+}
+.lv-mascot-item-icon {
+  flex: none;
+  font-size: 18px;
+  line-height: 1;
+}
+.lv-mascot-item-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lv-mascot-item-kind {
+  flex: none;
+  font-family: var(--sds-font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: #60a5fa;
+}
+.lv-mascot-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  justify-content: center;
+  background: rgba(3, 5, 9, 0.92);
+}
+.lv-mascot-viewer-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  max-width: 1000px;
+  margin: 0 auto;
+  overflow: hidden;
+  color: #f3f4f6;
+  background: #0e1116;
+}
+@media (max-width: 480px) {
+  .lv-mascot {
+    --ball: 96px;
+  }
+  .lv-mascot-panel {
+    --ball: 96px;
+  }
+}

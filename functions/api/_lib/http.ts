@@ -18,7 +18,7 @@ export type PagesContext = { request: Request; env: PagesEnv }
 /** Sent on every response, including errors, so the app may also be called from another origin. */
 export const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, x-live-host, x-live-admin-key',
   'Access-Control-Max-Age': '86400',
 }

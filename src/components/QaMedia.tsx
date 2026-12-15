@@ -1,19 +1,25 @@
 /**
- * Q&A learning materials, fetched at runtime from /api/media (public.qa_materials; see
- * supabase/migrations/0002_qa_materials.sql). Because the list is read per page load, adding or removing a material
- * in the database needs no redeploy.
+ * The room's floating learning mascot. Once the visitor has joined a room, Room() mounts this component ONCE in its
+ * outer, stable container (never inside a slide or a keyed node), so changing slides does not remount it, restart its
+ * GIFs, close its panel or lose its state.
  *
- * The component renders nothing while loading, when the list is empty, or when the request fails: a missing or
- * broken materials endpoint must never get in the way of the questions themselves.
+ * It loads the room's learning links (`/api/media?code=…`) and mascot config (`/api/mascot?code=…`) when the room
+ * code changes, and only then. The bubble, the links panel and the full-screen viewer live in React state here; the
+ * viewer conditionally mounts its video/iframe, so closing it really stops playback. Every request failure degrades
+ * quietly and never blocks the questions, polls or word clouds.
  */
-import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 
 type MediaType = 'iframe' | 'mp4' | 'image' | 'pdf' | 'external'
-type MediaItem = { id: string; title: string; type: MediaType; urls: string[]; sortOrder: number }
+type Material = { id: string; title: string; type: MediaType; urls: string[]; sortOrder: number }
+type Mascot = { idle_url: string | null; tap_url: string | null }
 
 const TYPES: readonly MediaType[] = ['iframe', 'mp4', 'image', 'pdf', 'external']
 const TYPE_LABEL: Record<MediaType, string> = { image: '图片', mp4: '视频', iframe: '网页', pdf: 'PDF', external: '外链' }
 const TYPE_ICON: Record<MediaType, string> = { image: '🖼️', mp4: '🎬', iframe: '🌐', pdf: '📄', external: '🔗' }
+const DEFAULT_IDLE = '/mascot/idle.gif'
+const TAP_MS = 1200
 
 /** Keep http(s) addresses only (absolute, or relative to the site); drop javascript:, data: and anything else. */
 function safeUrl(raw: string): string | null {
@@ -26,12 +32,12 @@ function safeUrl(raw: string): string | null {
 }
 
 /**
- * Turn whatever /api/media returned into the rows worth showing. Never throws: rows that do not match the shape are
- * skipped, and an unexpected response is an empty list. `url` may be a comma-separated list for `image` rows.
+ * Turn /api/media rows into the materials worth showing. Never throws. `image` rows may hold several images separated
+ * by `|` (never by a comma, so URL query strings that contain commas stay whole).
  */
-export function parseQaMaterials(data: unknown): MediaItem[] {
+export function parseQaMaterials(data: unknown): Material[] {
   if (!Array.isArray(data)) return []
-  const items: MediaItem[] = []
+  const items: Material[] = []
   for (const raw of data) {
     if (!raw || typeof raw !== 'object') continue
     const row = raw as Record<string, unknown>
@@ -39,7 +45,7 @@ export function parseQaMaterials(data: unknown): MediaItem[] {
     const title = row.title.trim()
     const type = row.type.trim().toLowerCase()
     if (!title || !TYPES.includes(type as MediaType)) continue
-    const urls = (type === 'image' ? row.url.split(',') : [row.url])
+    const urls = (type === 'image' ? row.url.split('|') : [row.url])
       .map((s) => safeUrl(s.trim()))
       .filter((s): s is string => s !== null)
     if (urls.length === 0) continue
@@ -55,17 +61,49 @@ export function parseQaMaterials(data: unknown): MediaItem[] {
   return items.sort((a, b) => a.sortOrder - b.sortOrder)
 }
 
-export function QaMedia() {
-  const [items, setItems] = useState<MediaItem[]>([])
+/** `/api/mascot` row → safe URLs. A missing or broken response becomes "no custom mascot". */
+export function parseMascot(data: unknown): Mascot {
+  if (!data || typeof data !== 'object') return { idle_url: null, tap_url: null }
+  const raw = data as Record<string, unknown>
+  const idle = typeof raw.idle_url === 'string' ? safeUrl(raw.idle_url.trim()) : null
+  const tap = typeof raw.tap_url === 'string' ? safeUrl(raw.tap_url.trim()) : null
+  return { idle_url: idle, tap_url: tap }
+}
+
+const isTextField = (target: EventTarget | null): boolean => {
+  if (!(target instanceof HTMLElement)) return false
+  return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable
+}
+
+export function QaMedia({ code }: { code: string }) {
+  const [items, setItems] = useState<Material[]>([])
+  const [mascot, setMascot] = useState<Mascot>({ idle_url: null, tap_url: null })
+  const [panelOpen, setPanelOpen] = useState(false)
   const [openId, setOpenId] = useState<string | null>(null)
   const [page, setPage] = useState(0)
-  const active = openId === null ? null : (items.find((it) => it.id === openId) ?? null)
-  const count = active?.urls.length ?? 0
+  const [typing, setTyping] = useState(false)
+  const [tapOn, setTapOn] = useState(false)
+  const [tapSeq, setTapSeq] = useState(0)
+  const [idleFailed, setIdleFailed] = useState(false)
+  const [pos, setPos] = useState<{ right: number; bottom: number } | null>(null)
+  const ballRef = useRef<HTMLButtonElement>(null)
+  const tapTimer = useRef<number | null>(null)
+  const drag = useRef<{ x: number; y: number; right: number; bottom: number; size: number; moved: boolean; id: number } | null>(null)
+  const suppressClick = useRef(false)
 
-  // Load once, when the Q&A slide mounts. A failed request (offline, 503, a stale deployment) leaves the list empty.
+  // The ONLY data effect: re-run when the room code changes, never on slide/index/poll changes.
   useEffect(() => {
     let alive = true
-    fetch('/api/media', { headers: { Accept: 'application/json' } })
+    setItems([])
+    setMascot({ idle_url: null, tap_url: null })
+    setPanelOpen(false)
+    setOpenId(null)
+    setPage(0)
+    setTapOn(false)
+    setIdleFailed(false)
+    setPos(null)
+
+    fetch(`/api/media?code=${encodeURIComponent(code)}`, { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`media ${res.status}`))))
       .then((data) => {
         if (alive) setItems(parseQaMaterials(data))
@@ -73,22 +111,67 @@ export function QaMedia() {
       .catch(() => {
         if (alive) setItems([])
       })
+
+    fetch(`/api/mascot?code=${encodeURIComponent(code)}`, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`mascot ${res.status}`))))
+      .then((data) => {
+        if (alive) setMascot(parseMascot(data))
+      })
+      .catch(() => {
+        if (alive) setMascot({ idle_url: null, tap_url: null })
+      })
+
     return () => {
       alive = false
     }
+  }, [code])
+
+  // Keep the bubble out of the way of the phone keyboard: hide it while a text field has focus.
+  useEffect(() => {
+    const onFocus = (e: FocusEvent) => {
+      if (isTextField(e.target)) setTyping(true)
+    }
+    const onBlur = () => {
+      window.setTimeout(() => setTyping(isTextField(document.activeElement)), 0)
+    }
+    document.addEventListener('focusin', onFocus)
+    document.addEventListener('focusout', onBlur)
+    return () => {
+      document.removeEventListener('focusin', onFocus)
+      document.removeEventListener('focusout', onBlur)
+    }
   }, [])
 
-  // While a modal is open: lock the page behind it, close on Escape, and page images with the arrow keys.
+  useEffect(
+    () => () => {
+      if (tapTimer.current) window.clearTimeout(tapTimer.current)
+    },
+    [],
+  )
+
+  const idleSrc = mascot.idle_url || DEFAULT_IDLE
   useEffect(() => {
-    if (!active) return
+    setIdleFailed(false)
+  }, [idleSrc])
+
+  const active = openId === null ? null : (items.find((it) => it.id === openId) ?? null)
+  const count = active?.urls.length ?? 0
+
+  // While the panel or the viewer is open: lock the page behind it and allow Escape / arrow keys.
+  useEffect(() => {
+    if (!panelOpen && !active) return
     const before = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     const onKey = (e: KeyboardEvent) => {
+      const item = openId === null ? null : (items.find((it) => it.id === openId) ?? null)
       if (e.key === 'Escape') {
-        setOpenId(null)
-      } else if (active.type === 'image' && count > 1) {
+        if (item) setOpenId(null)
+        else setPanelOpen(false)
+        return
+      }
+      if (item?.type === 'image' && item.urls.length > 1) {
         if (e.key === 'ArrowLeft') setPage((p) => Math.max(0, p - 1))
-        if (e.key === 'ArrowRight') setPage((p) => Math.min(count - 1, p + 1))
+        if (e.key === 'ArrowRight') setPage((p) => Math.min(item.urls.length - 1, p + 1))
       }
     }
     window.addEventListener('keydown', onKey)
@@ -96,12 +179,86 @@ export function QaMedia() {
       document.body.style.overflow = before
       window.removeEventListener('keydown', onKey)
     }
-  }, [active, count])
+  }, [panelOpen, active, openId, items])
 
-  if (items.length === 0) return null
+  if (typeof document === 'undefined') return null
 
-  const openItem = (item: MediaItem) => {
-    // External links open in a new tab straight from the button; everything else uses the in-page modal.
+  const bump = () => {
+    const el = ballRef.current
+    if (!el) return
+    el.classList.remove('is-bump')
+    void el.offsetWidth
+    el.classList.add('is-bump')
+  }
+
+  // Drag the bubble out of the way of a button. The position lives in this component, so it survives slide changes.
+  const onPointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const el = e.currentTarget
+    const rect = el.getBoundingClientRect()
+    drag.current = {
+      x: e.clientX,
+      y: e.clientY,
+      right: window.innerWidth - rect.right,
+      bottom: window.innerHeight - rect.bottom,
+      size: rect.width,
+      moved: false,
+      id: e.pointerId,
+    }
+    try {
+      el.setPointerCapture(e.pointerId)
+    } catch {
+      /* older browsers: dragging still works without capture */
+    }
+  }
+
+  const onPointerMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const d = drag.current
+    if (!d || d.id !== e.pointerId) return
+    const dx = e.clientX - d.x
+    const dy = e.clientY - d.y
+    if (!d.moved && Math.abs(dx) + Math.abs(dy) < 8) return
+    d.moved = true
+    const maxRight = Math.max(4, window.innerWidth - d.size - 4)
+    const maxBottom = Math.max(4, window.innerHeight - d.size - 4)
+    setPos({
+      right: Math.min(maxRight, Math.max(4, d.right - dx)),
+      bottom: Math.min(maxBottom, Math.max(4, d.bottom - dy)),
+    })
+  }
+
+  const onPointerUp = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const d = drag.current
+    if (!d) return
+    if (d.moved) suppressClick.current = true
+    drag.current = null
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    } catch {
+      /* ignore */
+    }
+    // A click follows pointerup immediately; clear the suppression for the next real tap.
+    window.setTimeout(() => {
+      suppressClick.current = false
+    }, 0)
+  }
+
+  const onBall = () => {
+    if (suppressClick.current) {
+      suppressClick.current = false
+      return
+    }
+    bump()
+    // Tap GIF: re-key the <img> and add a cache-busting query so every click really replays it.
+    if (mascot.tap_url) {
+      setTapSeq((n) => n + 1)
+      setTapOn(true)
+      if (tapTimer.current) window.clearTimeout(tapTimer.current)
+      tapTimer.current = window.setTimeout(() => setTapOn(false), TAP_MS)
+    }
+    setPanelOpen((p) => !p)
+  }
+
+  const openItem = (item: Material) => {
     if (item.type === 'external') {
       window.open(item.urls[0], '_blank', 'noopener,noreferrer')
       return
@@ -110,26 +267,89 @@ export function QaMedia() {
     setOpenId(item.id)
   }
 
-  return (
+  const tapSrc = mascot.tap_url
+
+  return createPortal(
     <>
-      <section className="lv-qa-media" aria-label="学习资源">
-        <div className="lv-qa-media-heading">学习资源</div>
-        <div className="lv-qa-media-list">
-          {items.map((item) => (
-            <button key={item.id} type="button" className="lv-qa-media-btn" onClick={() => openItem(item)}>
-              <span className="lv-qa-media-icon" aria-hidden>
-                {TYPE_ICON[item.type]}
-              </span>
-              <span className="lv-qa-media-title">{item.title}</span>
-              <span className="lv-qa-media-kind">{TYPE_LABEL[item.type]}</span>
+      {panelOpen && <div className="lv-mascot-backdrop" onClick={() => setPanelOpen(false)} />}
+      {panelOpen && (
+        <section className="lv-mascot-panel" role="dialog" aria-label="学习资料">
+          <header className="lv-mascot-panel-head">
+            <div>
+              <div className="lv-eyebrow">学习资料</div>
+              <div className="lv-mascot-panel-room lv-mono">{code}</div>
+            </div>
+            <button type="button" className="lv-mascot-close" aria-label="关闭学习资料面板" onClick={() => setPanelOpen(false)}>
+              ✕
             </button>
-          ))}
-        </div>
-      </section>
+          </header>
+          <div className="lv-mascot-panel-body">
+            {items.length === 0 ? (
+              <p className="lv-muted">暂无资料。</p>
+            ) : (
+              <ul className="lv-mascot-list">
+                {items.map((item) => (
+                  <li key={item.id}>
+                    <button type="button" className="lv-mascot-item" onClick={() => openItem(item)}>
+                      <span className="lv-mascot-item-icon" aria-hidden>
+                        {TYPE_ICON[item.type]}
+                      </span>
+                      <span className="lv-mascot-item-title">{item.title}</span>
+                      <span className="lv-mascot-item-kind">{TYPE_LABEL[item.type]}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+      )}
+
+      <div className={`lv-mascot${typing ? ' is-typing' : ''}`} style={pos ?? undefined}>
+        <button
+          ref={ballRef}
+          type="button"
+          className={`lv-mascot-ball${idleFailed ? ' is-fallback' : ''}`}
+          aria-label="学习资料"
+          aria-expanded={panelOpen}
+          onClick={onBall}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+        >
+          {idleFailed ? (
+            <span className="lv-mascot-fallback">
+              <span aria-hidden>📚</span>
+              <span>学习资料</span>
+            </span>
+          ) : (
+            <>
+              <img
+                className={`lv-mascot-img${tapOn && tapSrc ? ' is-hidden' : ''}`}
+                src={idleSrc}
+                alt=""
+                draggable={false}
+                onError={() => setIdleFailed(true)}
+              />
+              {tapSrc && (
+                <img
+                  key={`tap-${tapSeq}`}
+                  className={`lv-mascot-img lv-mascot-tap${tapOn ? '' : ' is-hidden'}`}
+                  src={`${tapSrc}${tapSrc.includes('?') ? '&' : '?'}t=${tapSeq}`}
+                  alt=""
+                  draggable={false}
+                  onError={() => setTapOn(false)}
+                />
+              )}
+            </>
+          )}
+        </button>
+      </div>
 
       {active && (
-        <div className="lv-qa-modal" role="dialog" aria-modal="true" aria-label={active.title}>
-          <div className="lv-qa-modal-panel">
+        <div className="lv-mascot-viewer" role="dialog" aria-modal="true" aria-label={active.title}>
+          <div className="lv-mascot-viewer-panel">
             <header className="lv-qa-modal-head">
               <div>
                 <div className="lv-qa-modal-kicker">{TYPE_LABEL[active.type]}</div>
@@ -142,7 +362,7 @@ export function QaMedia() {
 
             <div className="lv-qa-modal-body">
               {active.type === 'image' && <img className="lv-qa-modal-img" src={active.urls[page] ?? active.urls[0]} alt={active.title} />}
-              {active.type === 'mp4' && <video className="lv-qa-modal-video" src={active.urls[0]} controls playsInline />}
+              {active.type === 'mp4' && <video className="lv-qa-modal-video" src={active.urls[0]} controls playsInline preload="metadata" />}
               {active.type === 'iframe' && (
                 <div className="lv-qa-embed">
                   <iframe
@@ -194,6 +414,7 @@ export function QaMedia() {
           </div>
         </div>
       )}
-    </>
+    </>,
+    document.body,
   )
 }

@@ -1,46 +1,136 @@
 /**
- * /api/media — the learning materials shown on the phone's Q&A slide.
+ * /api/media — the learning materials shown on the phone, bound to one live room (4-letter code).
  *
- * GET only. Reads public.qa_materials (supabase/migrations/0002_qa_materials.sql) through PostgREST with the
- * service_role key, active rows only, ordered by sort_order then created_at. The response is a plain JSON array:
+ *   GET    /api/media?code=ABCD            active materials of that room, sorted; `[]` when none (never a global list)
+ *   POST   /api/media?code=ABCD            create one (host/admin); body { title, type, url, sort_order, active }
+ *   PATCH  /api/media?code=ABCD            update one (host/admin); body { id, title, type, url, sort_order, active }
+ *   DELETE /api/media?code=ABCD&id=<uuid>  remove one (host/admin)
  *
- *   [{ id, title, type, url, sort_order }]     type: iframe | mp4 | image | pdf | external
- *
- * The list is fetched at request time, so adding a link in the database needs no redeploy. Until SUPABASE_* are set
- * this answers 503 `not_configured`.
+ * Rows live in public.room_learning_links (supabase/migrations/0003_room_learning_links.sql), read and written with
+ * the service_role key through PostgREST. The old global public.qa_materials is never consulted here.
  */
 import { cors, json, liveConfig, preflight, type PagesContext } from './_lib/http.js'
+import {
+  cleanRoomCode,
+  cleanUuid,
+  inputError,
+  readMaterialInput,
+  restHeaders,
+  roomPermission,
+  projectUrl,
+} from './_lib/room.js'
 
-const FIELDS = 'id,title,type,url,sort_order'
+const FIELDS = 'id,title,type,url,sort_order,active,created_at'
+
+function fail(status: number, error: string): Response {
+  return cors(json({ error }, status))
+}
 
 export async function onRequest(context: PagesContext): Promise<Response> {
   const { request, env } = context
 
   if (request.method === 'OPTIONS') return preflight()
-  if (request.method !== 'GET') return cors(json({ error: 'method_not_allowed' }, 405))
 
-  // Read the bindings per request: on Pages `env` does not exist at module scope.
   const config = liveConfig(env)
-  if (!config) return cors(json({ error: 'not_configured' }, 503))
+  if (!config) return fail(503, 'not_configured')
+
+  const url = new URL(request.url, 'http://localhost')
+  const code = cleanRoomCode(url.searchParams.get('code'))
+  const base = projectUrl(config)
+
+  // ---------------------------------------------------------------- read
+  if (request.method === 'GET') {
+    if (!code) return cors(json([], 200))
+    try {
+      const res = await fetch(
+        `${base}/rest/v1/room_learning_links?room_code=eq.${code}&active=eq.true&select=${FIELDS}&order=sort_order.asc,created_at.asc`,
+        { headers: restHeaders(config, { Accept: 'application/json' }) },
+      )
+      if (!res.ok) {
+        console.error('media', res.status)
+        return fail(500, 'unavailable')
+      }
+      const rows = (await res.json().catch(() => [])) as unknown
+      return cors(json(Array.isArray(rows) ? rows : [], 200))
+    } catch (e) {
+      console.error('media', e)
+      return fail(500, 'unavailable')
+    }
+  }
+
+  // ---------------------------------------------------------------- write
+  if (request.method !== 'POST' && request.method !== 'PATCH' && request.method !== 'DELETE') {
+    return fail(405, 'method_not_allowed')
+  }
+  if (!code) return fail(400, 'bad_code')
+
+  let allowed = false
+  try {
+    allowed = await roomPermission(request, env, config, code)
+  } catch (e) {
+    console.error('media auth', e)
+    return fail(500, 'unavailable')
+  }
+  if (!allowed) return fail(403, 'forbidden')
 
   try {
-    const query = `${config.url}/rest/v1/qa_materials?active=eq.true&select=${FIELDS}&order=sort_order.asc,created_at.asc`
-    const res = await fetch(query, {
-      headers: {
-        apikey: config.key,
-        Authorization: `Bearer ${config.key}`,
-        Accept: 'application/json',
-      },
+    if (request.method === 'DELETE') {
+      const id = cleanUuid(url.searchParams.get('id'))
+      if (!id) return fail(400, 'bad_id')
+      const res = await fetch(`${base}/rest/v1/room_learning_links?id=eq.${id}&room_code=eq.${code}`, {
+        method: 'DELETE',
+        headers: restHeaders(config, { Prefer: 'return=representation', Accept: 'application/json' }),
+      })
+      if (!res.ok) {
+        console.error('media delete', res.status)
+        return fail(500, 'unavailable')
+      }
+      const rows = (await res.json().catch(() => [])) as unknown
+      if (!Array.isArray(rows) || rows.length === 0) return fail(404, 'not_found')
+      return cors(json({ ok: true, id }, 200))
+    }
+
+    let body: unknown
+    try {
+      body = await request.json()
+    } catch {
+      return fail(400, 'bad_body')
+    }
+    const input = readMaterialInput(body)
+    if (inputError(input)) return fail(400, input.error)
+
+    if (request.method === 'POST') {
+      const res = await fetch(`${base}/rest/v1/room_learning_links`, {
+        method: 'POST',
+        headers: restHeaders(config, { 'Content-Type': 'application/json', Prefer: 'return=representation', Accept: 'application/json' }),
+        body: JSON.stringify({ room_code: code, ...input }),
+      })
+      if (!res.ok) {
+        console.error('media insert', res.status)
+        return fail(500, 'unavailable')
+      }
+      const rows = (await res.json().catch(() => [])) as unknown
+      return cors(json(Array.isArray(rows) && rows[0] ? rows[0] : input, 201))
+    }
+
+    // PATCH
+    const id = cleanUuid((body as Record<string, unknown> | null)?.id)
+    if (!id) return fail(400, 'bad_id')
+    const res = await fetch(`${base}/rest/v1/room_learning_links?id=eq.${id}&room_code=eq.${code}`, {
+      method: 'PATCH',
+      headers: restHeaders(config, { 'Content-Type': 'application/json', Prefer: 'return=representation', Accept: 'application/json' }),
+      body: JSON.stringify(input),
     })
     if (!res.ok) {
-      console.error('media', res.status)
-      return cors(json({ error: 'unavailable' }, 500))
+      console.error('media patch', res.status)
+      return fail(500, 'unavailable')
     }
-    const rows = (await res.json()) as unknown
-    return cors(json(Array.isArray(rows) ? rows : [], 200))
+    const rows = (await res.json().catch(() => [])) as unknown
+    if (!Array.isArray(rows) || rows.length === 0) return fail(404, 'not_found')
+    return cors(json(rows[0], 200))
   } catch (e) {
     // Network failure or a malformed response: never leak the key, just say the list is unavailable.
     console.error('media', e)
-    return cors(json({ error: 'unavailable' }, 500))
+    return fail(500, 'unavailable')
   }
 }

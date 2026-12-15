@@ -4,8 +4,6 @@ name = "surprisal-live-kit"
 compatibility_date = "2025-09-01"
 pages_build_output_dir = "dist"
 
-[vars]
-VITE_QA_MEDIA = "B站：人工智能是否应该具有法律人格|iframe|https://player.bilibili.com/player.html?bvid=BV1uP411Z7oy&page=1&high_quality=1&danmaku=0"
 # Functions live in functions/ and map to their path: functions/api/live.ts → /api/live.
 #
 # Secrets are not set here. Add them in Pages > Settings > Variables and Secrets, or:

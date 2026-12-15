@@ -200,6 +200,8 @@ function Room({ pid, joined, onLeave }: { pid: string; joined: Joined; onLeave: 
         </footer>
       )}
       {asking && <AskSheet code={code} pid={pid} onClose={() => setAsking(false)} />}
+      {/* Mounted once, in Room's outer container (not inside any slide branch): it survives slide changes. */}
+      <QaMedia code={code} />
     </div>
   )
 }
@@ -448,7 +450,6 @@ function SlideView({ s, pid, offset, mine, onAnswered }: { s: PublicState; pid: 
           {head}
           <AskInline code={s.code} pid={pid} />
           <QaVotes s={s} pid={pid} />
-          <QaMedia />
         </>
       )
     case 'leaderboard':

@@ -9,6 +9,7 @@ import { useHostSession } from '../lib/hostSession'
 import { consoleUrl, type Hosting } from '../lib/hostStore'
 import { Qr } from '../components/Qr'
 import { SlideResults } from '../components/Results'
+import { RoomSettings } from '../components/RoomSettings'
 
 export function Console({ hosting, themeBtn }: { hosting: Hosting; themeBtn: ReactNode }) {
   const { s, error, control, goto, remaining, approve, reject, actions } = useHostSession(hosting)
@@ -184,6 +185,7 @@ export function Console({ hosting, themeBtn }: { hosting: Hosting; themeBtn: Rea
             </button>
           )}
         </section>
+        <RoomSettings hosting={hosting} />
         <div className="lv-row" style={{ justifyContent: 'space-between', padding: '8px 0 32px' }}>
           {s.phase === 'live' ? (
             <button className="lv-btn is-small is-quiet" onClick={() => confirm('End the session? Phones will stop accepting answers.') && control('end')}>
